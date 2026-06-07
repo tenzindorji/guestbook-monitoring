@@ -1,0 +1,27 @@
+name: grafana-prom-monitoring
+runtime:
+  name: python
+  options:
+    virtualenv: venv
+description: >-
+  Guestbook app + Kubernetes monitoring stack for local minikube: the
+  kubernetes-ts-guestbook app (frontend on NodePort, with Apache/Redis exporter
+  sidecars) plus Prometheus (metrics scraping) + Grafana (visualisation) via
+  Helm. Prometheus scrapes the guestbook exporters and is pre-wired as a Grafana
+  datasource, with a "Guestbook" traffic/performance dashboard provisioned on boot.
+config:
+  grafana-prom-monitoring:frontendNodePort:
+    description: NodePort exposed for the guestbook frontend
+    default: "31000"
+  grafana-prom-monitoring:grafanaAdminUser:
+    description: Grafana admin username
+    default: admin
+  grafana-prom-monitoring:grafanaAdminPassword:
+    description: Grafana admin password (set with --secret to encrypt)
+    default: admin
+  grafana-prom-monitoring:grafanaNodePort:
+    description: NodePort exposed for the Grafana UI
+    default: "32000"
+  grafana-prom-monitoring:prometheusNodePort:
+    description: NodePort exposed for the Prometheus UI
+    default: "30090"
