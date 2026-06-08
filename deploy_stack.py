@@ -28,8 +28,8 @@ Run it with the *system* Python (not the venv) -- it builds the venv for you:
                                            #   (deletes the cluster if we started it)
     python deploy_stack.py --destroy --keep-cluster     # stop, but keep, the cluster
 
-Prerequisites on PATH: pulumi, python3, and curl (ships with Windows 10+,
-macOS, and Linux). kubectl and minikube are auto-installed locally if absent.
+Prerequisites on PATH: python3 and curl (curl ships with Windows 10+, macOS,
+and Linux). pulumi, kubectl, and minikube are auto-installed locally if absent.
 A container/VM driver for minikube (e.g. Docker) must also be available.
 """
 
@@ -40,8 +40,10 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
+import zipfile
 
 # --------------------------------------------------------------------- paths
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -55,11 +57,19 @@ STATE_FILE = os.path.join(PROJECT_DIR, ".deploy_state.json")
 STACK = "dev"  # matches Pulumi.dev.yaml
 LOCAL_FORWARD_PORT = 8080  # local port we bind for smoke + synthetic tests
 KUBECTL_FALLBACK_VERSION = "v1.31.0"  # used only if stable.txt is unreachable
+PULUMI_FALLBACK_VERSION = "3.150.0"   # used only if latest-version is unreachable
 
 # Locally-installed tools take precedence for THIS process only (the parent
-# shell is untouched).
+# shell is untouched). Single binaries live in ./.tools/bin; pulumi extracts to
+# its own subdir under ./.tools, so add whichever dir holds the pulumi binary.
+# This also lets a fresh `--destroy` run find a locally-installed pulumi.
 if os.path.isdir(TOOLS_BIN):
     os.environ["PATH"] = TOOLS_BIN + os.pathsep + os.environ.get("PATH", "")
+if os.path.isdir(TOOLS_DIR):
+    for _root, _dirs, _files in os.walk(TOOLS_DIR):
+        if "pulumi" in _files or "pulumi.exe" in _files:
+            os.environ["PATH"] = _root + os.pathsep + os.environ.get("PATH", "")
+            break
 
 # Pulumi's local secrets provider needs a passphrase; the default stack ships a
 # plaintext password, so an empty one is fine unless the developer set their own.
@@ -222,6 +232,63 @@ def install_minikube_locally():
     _install_local_binary("minikube", url, ext)
 
 
+def install_pulumi_locally():
+    """Download + extract the Pulumi SDK under ./.tools (no sudo, reversible).
+
+    Pulumi ships as an archive of several binaries (the CLI plus its language
+    hosts), not a single file -- a tar.gz on Linux/macOS and a zip on Windows --
+    so it can't go through `_install_local_binary`. We extract the whole archive
+    and put the directory that holds the `pulumi` binary on PATH.
+    """
+    os_name, _ = _detect_os_arch()                      # linux / darwin / windows
+    # Pulumi names its archives with x64 / arm64 (not amd64).
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    try:
+        with urllib.request.urlopen(
+            "https://www.pulumi.com/latest-version", timeout=10
+        ) as r:
+            version = r.read().decode().strip().lstrip("v")
+    except Exception:
+        version = PULUMI_FALLBACK_VERSION
+        warn(f"could not fetch latest Pulumi version; using {version}.")
+
+    archive_ext = "zip" if os_name == "windows" else "tar.gz"
+    url = (f"https://get.pulumi.com/releases/sdk/"
+           f"pulumi-v{version}-{os_name}-{arch}.{archive_ext}")
+
+    os.makedirs(TOOLS_DIR, exist_ok=True)
+    archive_path = os.path.join(TOOLS_DIR, f"pulumi-download.{archive_ext}")
+    info(f"downloading pulumi v{version} -> {TOOLS_DIR}\n         from {url}")
+    urllib.request.urlretrieve(url, archive_path)
+
+    # Archives contain a top-level `pulumi/` directory; extract it into ./.tools.
+    if archive_ext == "zip":
+        with zipfile.ZipFile(archive_path) as zf:
+            zf.extractall(TOOLS_DIR)
+    else:
+        with tarfile.open(archive_path, "r:gz") as tf:
+            tf.extractall(TOOLS_DIR)
+    os.remove(archive_path)
+
+    # Locate the pulumi binary (tarball: pulumi/; Windows zip: pulumi/bin/).
+    exe = "pulumi.exe" if os_name == "windows" else "pulumi"
+    pulumi_dir = next(
+        (root for root, _d, files in os.walk(TOOLS_DIR) if exe in files), None
+    )
+    if not pulumi_dir:
+        die("pulumi archive extracted but the pulumi binary was not found in it.")
+    if not IS_WINDOWS:
+        for f in os.listdir(pulumi_dir):
+            fp = os.path.join(pulumi_dir, f)
+            if os.path.isfile(fp):
+                os.chmod(fp, 0o755)
+    os.environ["PATH"] = pulumi_dir + os.pathsep + os.environ.get("PATH", "")
+    if "pulumi" not in STATE["tools_installed"]:
+        STATE["tools_installed"].append("pulumi")
+        save_state(STATE)
+    ok(f"pulumi installed locally (not system-wide): {pulumi_dir}")
+
+
 # ------------------------------------------------- container runtime (driver)
 def _driver_install_help():
     """Platform-specific manual install instructions for a minikube driver."""
@@ -289,16 +356,13 @@ def detect_container_runtime():
 
 # ------------------------------------------------------------------- steps
 def check_prereqs():
-    # pulumi is the only hard prerequisite; kubectl and minikube are
-    # auto-installed locally if missing.
-    if not have("pulumi"):
-        die("missing required tool on PATH: pulumi"
-            "\n  Install it from https://www.pulumi.com/docs/install/ and retry."
-            "\n  (kubectl and minikube are auto-installed, but pulumi is not.)")
+    # pulumi, kubectl, and minikube are all auto-installed locally if missing,
+    # so the only thing we can't provide for you is curl.
     if not have("curl"):
         warn("`curl` not found on PATH -- the synthetic test step needs it.")
 
-    for name, installer in (("kubectl", install_kubectl_locally),
+    for name, installer in (("pulumi", install_pulumi_locally),
+                            ("kubectl", install_kubectl_locally),
                             ("minikube", install_minikube_locally)):
         if have(name):
             ok(f"{name} already present: {shutil.which(name)} (left untouched)")

@@ -23,11 +23,13 @@ read in one sitting.
 ## Prerequisites
 
 - A container/VM driver for minikube — **Docker** is the usual choice.
-- `pulumi` on your PATH ([install guide](https://www.pulumi.com/docs/install/)).
 - Python 3 and `curl`.
 
-`minikube` and `kubectl` are nice to have, but if they're missing the deploy
-script will download local copies for you (see below).
+`pulumi`, `kubectl`, and `minikube` are nice to have, but if they're missing the
+deploy script downloads local copies into `./.tools` for you (see below) — on
+Windows, macOS, and Linux alike. Tearing down with `--destroy` removes them
+again. If you'd rather install Pulumi system-wide, see its
+[install guide](https://www.pulumi.com/docs/install/).
 
 ## Quick start: `deploy_stack.py`
 
